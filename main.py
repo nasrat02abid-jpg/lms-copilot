@@ -3,6 +3,12 @@ from datetime import datetime, timedelta
 
 from intent import detect_intent
 from voice import listen, speak
+from assistant.availability import (
+    parse_availability,
+    format_availability
+)
+from assistant.planner import create_study_plan
+CURRENT_AVAILABILITY = None
 
 from lms import (
     login,
@@ -15,6 +21,36 @@ from lms import (
     classify_quiz,
     parse_due_date
 )
+COURSE_ALIASES = {
+    "data structure": [
+        "FL-26-CS252-CE",
+        "data structure",
+        "data structures"
+    ],
+
+    "computer organization": [
+        "FL-26-CS210-CE",
+        "computer organization",
+        "assembly",
+        "coal"
+    ],
+
+    "data science": [
+        "FL-26-CS337-CA",
+        "introduction to data science",
+        "data science"
+    ],
+
+    "linear algebra": [
+        "FL-26-MT221-CE",
+        "linear algebra"
+    ],
+
+    "software engineering": [
+        "FL-26-SE242-CB",
+        "software engineering"
+    ]
+}
 
 
 # ==========================================================
@@ -32,13 +68,42 @@ def show_activity(item):
 
 
 def activity_to_speech(item):
-    activity_type = item["type"]
-
     return (
         f"{item['title']}, "
-        f"a {activity_type} for {item['course']}. "
+        f"a {item['type']} for {item['course']}. "
         f"It is due {item['due_date']}."
     )
+
+
+def format_time(dt):
+    return dt.strftime("%I:%M %p").lstrip("0")
+def course_matches(
+    item_course,
+    requested_course
+):
+    if not requested_course:
+        return True
+
+    item_course = item_course.lower().strip()
+    requested_course = requested_course.lower().strip()
+
+    # Direct name match
+    if requested_course in item_course:
+        return True
+
+    # Match LMS course code
+    aliases = COURSE_ALIASES.get(
+        requested_course,
+        []
+    )
+
+    for alias in aliases:
+        if alias.lower() in item_course:
+            return True
+
+    return False
+
+
 
 
 # ==========================================================
@@ -47,67 +112,41 @@ def activity_to_speech(item):
 
 def collect_all_activities(page):
     courses = get_courses(page)
-
     all_activities = []
 
     print("\n🔍 Checking LMS courses...")
 
     for course in courses:
-
         print(f"\n📘 Checking {course['name']}")
 
-        # ------------------------------
-        # Assignments
-        # ------------------------------
-
-        assignments = get_assignments(
-            page,
-            course
-        )
+        assignments = get_assignments(page, course)
 
         for assignment in assignments:
-
             details = get_assignment_details(
                 page,
                 assignment,
                 course["name"]
             )
 
-            details["category"] = classify_assignment(
-                details
-            )
-
+            details["category"] = classify_assignment(details)
             all_activities.append(details)
 
-        # ------------------------------
-        # Quizzes
-        # ------------------------------
-
-        quizzes = get_quizzes(
-            page,
-            course
-        )
+        quizzes = get_quizzes(page, course)
 
         for quiz in quizzes:
-
             details = get_quiz_details(
                 page,
                 quiz,
                 course["name"]
             )
 
-            details["category"] = classify_quiz(
-                details
-            )
-
+            details["category"] = classify_quiz(details)
             all_activities.append(details)
 
-    # Sort by due date
     all_activities.sort(
         key=lambda x: (
             parse_due_date(x["due_date"]) is None,
-            parse_due_date(x["due_date"])
-            or datetime.max
+            parse_due_date(x["due_date"]) or datetime.max
         )
     )
 
@@ -122,20 +161,14 @@ def is_today(date_value):
     if date_value is None:
         return False
 
-    today = datetime.now().date()
-
-    return date_value.date() == today
+    return date_value.date() == datetime.now().date()
 
 
 def is_tomorrow(date_value):
     if date_value is None:
         return False
 
-    tomorrow = (
-        datetime.now().date()
-        + timedelta(days=1)
-    )
-
+    tomorrow = datetime.now().date() + timedelta(days=1)
     return date_value.date() == tomorrow
 
 
@@ -144,14 +177,9 @@ def is_this_week(date_value):
         return False
 
     today = datetime.now().date()
+    end = today + timedelta(days=(6 - today.weekday()))
 
-    start = today
-
-    end = today + timedelta(
-        days=(6 - today.weekday())
-    )
-
-    return start <= date_value.date() <= end
+    return today <= date_value.date() <= end
 
 
 def is_next_week(date_value):
@@ -159,33 +187,67 @@ def is_next_week(date_value):
         return False
 
     today = datetime.now().date()
+    days_until_next_monday = 7 - today.weekday()
+    next_monday = today + timedelta(days=days_until_next_monday)
+    next_sunday = next_monday + timedelta(days=6)
 
-    days_until_next_monday = (
-        7 - today.weekday()
+    return next_monday <= date_value.date() <= next_sunday
+
+
+def is_next_n_days(date_value, days):
+    if date_value is None:
+        return False
+
+    now = datetime.now()
+    end = now + timedelta(days=days)
+
+    return now <= date_value <= end
+
+
+def is_before_monday(date_value):
+    if date_value is None:
+        return False
+
+    now = datetime.now()
+    days_until_monday = 7 - now.weekday()
+    next_monday = now + timedelta(days=days_until_monday)
+
+    monday_start = next_monday.replace(
+        hour=0,
+        minute=0,
+        second=0,
+        microsecond=0
     )
 
-    next_monday = (
-        today
-        + timedelta(
-            days=days_until_next_monday
-        )
-    )
+    return now <= date_value < monday_start
 
-    next_sunday = (
-        next_monday
-        + timedelta(days=6)
-    )
 
-    return (
-        next_monday
-        <= date_value.date()
-        <= next_sunday
-    )
+def is_weekend(date_value):
+    if date_value is None:
+        return False
+
+    today = datetime.now().date()
+    weekday = today.weekday()
+
+    if weekday <= 4:
+        saturday = today + timedelta(days=(5 - weekday))
+        sunday = saturday + timedelta(days=1)
+
+    elif weekday == 5:
+        saturday = today
+        sunday = today + timedelta(days=1)
+
+    else:
+        saturday = today - timedelta(days=1)
+        sunday = today
+
+    return saturday <= date_value.date() <= sunday
 
 
 def filter_by_time(
     activities,
-    time_filter
+    time_filter,
+    days_ahead=None
 ):
     if not time_filter:
         return activities
@@ -193,35 +255,39 @@ def filter_by_time(
     results = []
 
     for item in activities:
-
-        due = parse_due_date(
-            item["due_date"]
-        )
+        due = parse_due_date(item["due_date"])
 
         if not due:
             continue
 
-        if (
-            time_filter == "today"
-            and is_today(due)
+        if time_filter == "today" and is_today(due):
+            results.append(item)
+
+        elif time_filter == "tomorrow" and is_tomorrow(due):
+            results.append(item)
+
+        elif time_filter == "this_week" and is_this_week(due):
+            results.append(item)
+
+        elif time_filter == "next_week" and is_next_week(due):
+            results.append(item)
+
+        elif (
+            time_filter == "before_monday"
+            and is_before_monday(due)
         ):
             results.append(item)
 
         elif (
-            time_filter == "tomorrow"
-            and is_tomorrow(due)
+            time_filter == "weekend"
+            and is_weekend(due)
         ):
             results.append(item)
 
         elif (
-            time_filter == "this_week"
-            and is_this_week(due)
-        ):
-            results.append(item)
-
-        elif (
-            time_filter == "next_week"
-            and is_next_week(due)
+            time_filter == "next_n_days"
+            and days_ahead is not None
+            and is_next_n_days(due, days_ahead)
         ):
             results.append(item)
 
@@ -242,12 +308,10 @@ def get_summary_data(activities):
     }
 
     for item in activities:
-
         category = item["category"]
 
         if category in summary:
             summary[category].append(item)
-
         else:
             summary["pending"].append(item)
 
@@ -258,9 +322,7 @@ def show_summary(
     activities,
     voice=False
 ):
-    summary = get_summary_data(
-        activities
-    )
+    summary = get_summary_data(activities)
 
     assignments = [
         x for x in activities
@@ -275,77 +337,41 @@ def show_summary(
     print("\n======================================")
     print("             LMS COPILOT")
     print("======================================")
+    print(f"📝 Assignments: {len(assignments)}")
+    print(f"🧠 Quizzes: {len(quizzes)}")
+    print(f"🔴 Urgent: {len(summary['urgent'])}")
+    print(f"🟠 Due Soon: {len(summary['due_soon'])}")
+    print(f"🟡 Pending: {len(summary['pending'])}")
+    print(f"❌ Overdue: {len(summary['overdue'])}")
+    print(f"✅ Submitted: {len(summary['submitted'])}")
 
-    print(
-        f"📝 Assignments: {len(assignments)}"
-    )
-
-    print(
-        f"🧠 Quizzes: {len(quizzes)}"
-    )
-
-    print(
-        f"🔴 Urgent: {len(summary['urgent'])}"
-    )
-
-    print(
-        f"🟠 Due Soon: {len(summary['due_soon'])}"
-    )
-
-    print(
-        f"🟡 Pending: {len(summary['pending'])}"
-    )
-
-    print(
-        f"❌ Overdue: {len(summary['overdue'])}"
-    )
-
-    print(
-        f"✅ Submitted: {len(summary['submitted'])}"
-    )
+    now = datetime.now()
 
     active = [
         x for x in activities
         if x["category"] != "submitted"
-        and parse_due_date(
-            x["due_date"]
-        ) is not None
+        and parse_due_date(x["due_date"]) is not None
+        and parse_due_date(x["due_date"]) >= now
     ]
 
     nearest = None
 
     if active:
-
         nearest = min(
             active,
-            key=lambda x: parse_due_date(
-                x["due_date"]
-            )
+            key=lambda x: parse_due_date(x["due_date"])
         )
 
         print("\n🎯 NEXT ACTIVITY")
         print("--------------------------------------")
-
-        print(
-            f"Type: {nearest['type'].title()}"
-        )
-
-        print(
-            f"Course: {nearest['course']}"
-        )
-
-        print(
-            f"Title: {nearest['title']}"
-        )
-
-        print(
-            f"Due: {nearest['due_date']}"
-        )
+        print(f"Type: {nearest['type'].title()}")
+        print(f"Course: {nearest['course']}")
+        print(f"Title: {nearest['title']}")
+        print(f"Due: {nearest['due_date']}")
 
     print("======================================")
 
     if voice:
-
         message = (
             f"You have {len(assignments)} assignments "
             f"and {len(quizzes)} quizzes. "
@@ -355,7 +381,6 @@ def show_summary(
         )
 
         if nearest:
-
             message += (
                 f" Your next activity is "
                 f"{nearest['title']} "
@@ -374,46 +399,34 @@ def handle_next_activity(
     intent_data,
     voice=False
 ):
+    now = datetime.now()
+
     results = [
         x for x in activities
         if x["category"] != "submitted"
-        and parse_due_date(
-            x["due_date"]
-        ) is not None
+        and parse_due_date(x["due_date"]) is not None
+        and parse_due_date(x["due_date"]) >= now
     ]
 
-    activity_type = intent_data.get(
-        "activity_type"
-    )
+    activity_type = intent_data.get("activity_type")
+    course = intent_data.get("course")
 
-    course = intent_data.get(
-        "course"
-    )
-
-    if (
-        activity_type
-        and activity_type != "all"
-    ):
-
+    if activity_type and activity_type != "all":
         results = [
             x for x in results
             if x["type"] == activity_type
         ]
 
     if course:
-
-        results = [
-            x for x in results
-            if course
-            in x["course"].lower()
-        ]
-
-    if not results:
-
-        message = (
-            "I could not find any upcoming activity."
+        rresults = [
+        x for x in results
+        if course_matches(
+            x["course"],
+            course
         )
-
+    ] 
+    if not results:
+        message = "I could not find any upcoming activity."
         print(f"\n✅ {message}")
 
         if voice:
@@ -423,22 +436,285 @@ def handle_next_activity(
 
     nearest = min(
         results,
-        key=lambda x: parse_due_date(
-            x["due_date"]
-        )
+        key=lambda x: parse_due_date(x["due_date"])
     )
 
     print("\n🎯 NEXT ACTIVITY")
-
     show_activity(nearest)
 
+    message = (
+        "Your next activity is "
+        + activity_to_speech(nearest)
+    )
+
     if voice:
-        speak(
-            "Your next activity is "
-            + activity_to_speech(
-                nearest
+        speak(message)
+    else:
+        print(f"\n🤖 {message}")
+
+
+# ==========================================================
+# STUDY PRIORITY
+# ==========================================================
+
+def handle_study_priority(
+    activities,
+    intent_data,
+    voice=False
+):
+    results = [
+        x for x in activities
+        if x["category"] != "submitted"
+        and parse_due_date(
+            x["due_date"]
+        ) is not None
+    ]
+
+    time_filter = intent_data.get(
+        "time_filter"
+    )
+
+    days_ahead = intent_data.get(
+        "days_ahead"
+    )
+
+    time_filter = intent_data.get(
+        "time_filter"
+    )
+
+    days_ahead = intent_data.get(
+        "days_ahead"
+    )
+
+    if time_filter:
+        results = filter_by_time(
+            results,
+            time_filter,
+            days_ahead
+        )
+
+    if not results:
+        message = (
+            "You do not have any matching "
+            "activities to focus on."
+        )
+
+        print(f"\n✅ {message}")
+
+        if voice:
+            speak(message)
+
+        return
+
+    priority_order = {
+        "overdue": 0,
+        "urgent": 1,
+        "due_soon": 2,
+        "pending": 3
+    }
+
+    results.sort(
+        key=lambda x: (
+            priority_order.get(
+                x["category"],
+                9
+            ),
+            parse_due_date(
+                x["due_date"]
             )
         )
+    )
+
+    top = results[0]
+
+    print("\n🎯 STUDY PRIORITY")
+    show_activity(top)
+
+    message = (
+        f"You should focus first on "
+        f"{top['title']} "
+        f"for {top['course']}. "
+        f"It is a {top['type']} "
+        f"and it is due {top['due_date']}."
+    )
+
+    print(f"\n🤖 {message}")
+
+    if voice:
+        speak(message)
+
+
+# ==========================================================
+# COURSE WORKLOAD
+# ==========================================================
+
+def handle_course_workload(
+    activities,
+    voice=False
+):
+    active = [
+        x for x in activities
+        if x["category"] != "submitted"
+    ]
+
+    if not active:
+        message = "You currently have no active coursework."
+        print(f"\n✅ {message}")
+
+        if voice:
+            speak(message)
+
+        return
+
+    workload = {}
+
+    for item in active:
+        course = item["course"]
+        workload[course] = workload.get(course, 0) + 1
+
+    busiest_course = max(
+        workload,
+        key=workload.get
+    )
+
+    count = workload[busiest_course]
+
+    print("\n📊 COURSE WORKLOAD")
+    print("--------------------------------------")
+
+    sorted_courses = sorted(
+        workload.items(),
+        key=lambda x: x[1],
+        reverse=True
+    )
+
+    for course, total in sorted_courses:
+        print(
+            f"{course}: "
+            f"{total} active activities"
+        )
+
+    message = (
+        f"{busiest_course} currently has "
+        f"the most work with "
+        f"{count} active activities."
+    )
+
+    print(f"\n🤖 {message}")
+
+    if voice:
+        speak(message)
+
+
+# ==========================================================
+# COUNT ACTIVITIES
+# ==========================================================
+
+def handle_count_activities(
+    activities,
+    intent_data,
+    voice=False
+):
+    results = activities.copy()
+
+    activity_type = intent_data.get("activity_type")
+    course = intent_data.get("course")
+    time_filter = intent_data.get("time_filter")
+    days_ahead = intent_data.get("days_ahead")
+    category_filter = intent_data.get("filter")
+
+    if activity_type and activity_type != "all":
+        results = [
+            x for x in results
+            if x["type"] == activity_type
+        ]
+
+    if course:
+        results = [
+        x for x in results
+        if course_matches(
+            x["course"],
+            course
+        )
+    ]
+
+    if category_filter:
+        if category_filter == "pending":
+            results = [
+                x for x in results
+                if x["category"] in [
+                    "pending",
+                    "due_soon",
+                    "urgent"
+                ]
+            ]
+        else:
+            results = [
+                x for x in results
+                if x["category"] == category_filter
+            ]
+
+    if time_filter:
+        results = filter_by_time(
+            results,
+            time_filter,
+            days_ahead
+        )
+
+    count = len(results)
+
+    if activity_type == "quiz":
+        noun = "quiz" if count == 1 else "quizzes"
+
+    elif activity_type == "assignment":
+        noun = (
+            "assignment"
+            if count == 1
+            else "assignments"
+        )
+
+    else:
+        noun = (
+            "activity"
+            if count == 1
+            else "activities"
+        )
+
+    message = f"You have {count} {noun}"
+
+    if time_filter == "today":
+        message += " today"
+
+    elif time_filter == "tomorrow":
+        message += " tomorrow"
+
+    elif time_filter == "this_week":
+        message += " this week"
+
+    elif time_filter == "next_week":
+        message += " next week"
+
+    elif time_filter == "weekend":
+        message += " this weekend"
+
+    elif time_filter == "before_monday":
+        message += " before Monday"
+
+    elif (
+        time_filter == "next_n_days"
+        and days_ahead
+    ):
+        message += (
+            f" in the next "
+            f"{days_ahead} days"
+        )
+
+    message += "."
+
+    print(f"\n📊 {message}")
+
+    if voice:
+        speak(message)
 
 
 # ==========================================================
@@ -452,89 +728,51 @@ def handle_activity_search(
 ):
     results = activities.copy()
 
-    course = intent_data.get(
-        "course"
-    )
-
-    activity_type = intent_data.get(
-        "activity_type"
-    )
-
-    category_filter = intent_data.get(
-        "filter"
-    )
-
-    time_filter = intent_data.get(
-        "time_filter"
-    )
-
-    # ------------------------------
-    # Course
-    # ------------------------------
+    course = intent_data.get("course")
+    activity_type = intent_data.get("activity_type")
+    category_filter = intent_data.get("filter")
+    time_filter = intent_data.get("time_filter")
+    days_ahead = intent_data.get("days_ahead")
 
     if course:
-
         results = [
-            x for x in results
-            if course
-            in x["course"].lower()
-        ]
+        x for x in results
+        if course_matches(
+            x["course"],
+            course
+        )
+    ]
 
-    # ------------------------------
-    # Activity type
-    # ------------------------------
-
-    if (
-        activity_type
-        and activity_type != "all"
-    ):
-
+    if activity_type and activity_type != "all":
         results = [
             x for x in results
             if x["type"] == activity_type
         ]
 
-    # ------------------------------
-    # Status
-    # ------------------------------
-
     if category_filter:
-
         if category_filter == "pending":
-
             results = [
                 x for x in results
-                if x["category"]
-                in [
+                if x["category"] in [
                     "pending",
                     "due_soon",
                     "urgent"
                 ]
             ]
-
         else:
-
             results = [
                 x for x in results
-                if x["category"]
-                == category_filter
+                if x["category"] == category_filter
             ]
-
-    # ------------------------------
-    # Time
-    # ------------------------------
 
     results = filter_by_time(
         results,
-        time_filter
+        time_filter,
+        days_ahead
     )
 
     if not results:
-
-        message = (
-            "I found no matching activities."
-        )
-
+        message = "I found no matching activities."
         print(f"\n❌ {message}")
 
         if voice:
@@ -543,40 +781,32 @@ def handle_activity_search(
         return
 
     print(
-        f"\n✅ Found {len(results)} matching activity or activities."
+        f"\n✅ Found "
+        f"{len(results)} matching activities."
     )
 
     for item in results:
         show_activity(item)
 
     if voice:
-
         if len(results) == 1:
-
             speak(
                 "I found one activity. "
-                + activity_to_speech(
-                    results[0]
-                )
+                + activity_to_speech(results[0])
             )
 
         else:
-
             speak(
-                f"I found {len(results)} activities."
+                f"I found "
+                f"{len(results)} activities."
             )
 
-            # Speak first 5 only
             for item in results[:5]:
-
                 speak(
-                    activity_to_speech(
-                        item
-                    )
+                    activity_to_speech(item)
                 )
 
             if len(results) > 5:
-
                 speak(
                     f"There are "
                     f"{len(results) - 5} "
@@ -586,6 +816,279 @@ def handle_activity_search(
 
 
 # ==========================================================
+# STUDY PLAN HELPERS
+# ==========================================================
+
+def estimate_study_minutes(item):
+    activity_type = item["type"]
+    category = item["category"]
+
+    if activity_type == "quiz":
+        minutes = 60
+
+    elif activity_type == "assignment":
+        minutes = 90
+
+    else:
+        minutes = 45
+
+    if category == "urgent":
+        minutes += 30
+
+    elif category == "overdue":
+        minutes += 45
+
+    elif category == "due_soon":
+        minutes += 15
+
+    return minutes
+
+
+def rounded_next_hour():
+    current_time = datetime.now()
+
+    if current_time.minute > 0:
+        return current_time.replace(
+            minute=0,
+            second=0,
+            microsecond=0
+        ) + timedelta(hours=1)
+
+    return current_time.replace(
+        second=0,
+        microsecond=0
+    )
+
+
+# ==========================================================
+# STUDY PLAN
+# ==========================================================
+
+def handle_study_plan(
+    activities,
+    intent_data,
+    availability=None,
+    voice=False
+):
+    results = [
+        x for x in activities
+        if x["category"] != "submitted"
+        and parse_due_date(x["due_date"]) is not None
+    ]
+
+    time_filter = intent_data.get("time_filter")
+    days_ahead = intent_data.get("days_ahead")
+    course = intent_data.get("course")
+    activity_type = intent_data.get("activity_type")
+
+    if course:
+        results = [
+        x for x in results
+        if course_matches(
+            x["course"],
+            course
+        )
+    ]
+
+    if activity_type and activity_type != "all":
+        results = [
+            x for x in results
+            if x["type"] == activity_type
+        ]
+
+    if time_filter:
+        results = filter_by_time(
+            results,
+            time_filter,
+            days_ahead
+        )
+
+    if not results:
+        message = (
+            "I could not find any activities "
+            "for that study period."
+        )
+
+        print(f"\n✅ {message}")
+
+        if voice:
+            speak(message)
+
+        return
+
+    priority_order = {
+        "overdue": 0,
+        "urgent": 1,
+        "due_soon": 2,
+        "pending": 3
+    }
+
+    results.sort(
+        key=lambda x: (
+            priority_order.get(x["category"], 9),
+            parse_due_date(x["due_date"])
+        )
+    )
+
+    top_items = results[:5]
+    current_time = rounded_next_hour()
+
+    print("\n======================================")
+    print("          📚 STUDY PLAN")
+    print("======================================")
+
+    schedule_items = []
+
+    for index, item in enumerate(
+        top_items,
+        start=1
+    ):
+        minutes = estimate_study_minutes(item)
+
+        start_time = current_time
+        end_time = (
+            start_time
+            + timedelta(minutes=minutes)
+        )
+
+        schedule_items.append(
+            {
+                "item": item,
+                "start": start_time,
+                "end": end_time,
+                "minutes": minutes
+            }
+        )
+
+        print(f"\n{index}. {item['title']}")
+        print(f"   📚 Course: {item['course']}")
+        print(f"   📌 Type: {item['type'].title()}")
+        print(f"   📅 Due: {item['due_date']}")
+        print(f"   ⚡ Priority: {item['category']}")
+        print(f"   ⏱ Study Time: {minutes} minutes")
+        print(
+            f"   🕒 Schedule: "
+            f"{format_time(start_time)}"
+            f" - "
+            f"{format_time(end_time)}"
+        )
+
+        current_time = (
+            end_time
+            + timedelta(minutes=15)
+        )
+
+    print("\n======================================")
+
+    total_minutes = sum(
+        x["minutes"]
+        for x in schedule_items
+    )
+
+    message = (
+        f"I created a study plan with "
+        f"{len(schedule_items)} priorities "
+        f"and about {total_minutes} minutes "
+        f"of study time."
+    )
+
+    if voice:
+        spoken_plan = message + " "
+
+        for index, schedule in enumerate(
+            schedule_items[:3],
+            start=1
+        ):
+            item = schedule["item"]
+
+            spoken_plan += (
+                f"Priority {index}, "
+                f"{item['title']} "
+                f"for {item['course']}, "
+                f"from {format_time(schedule['start'])} "
+                f"to {format_time(schedule['end'])}. "
+            )
+
+        speak(spoken_plan)
+
+    else:
+        print(f"\n🤖 {message}")
+
+    if availability:
+
+        plan = create_study_plan(
+            results,
+            availability,
+            parse_due_date
+        )
+
+        if not plan:
+
+            message = (
+                "I found activities, but I could not "
+                "fit them into your available study time."
+            )
+
+            print(f"\n⚠️ {message}")
+
+            if voice:
+                speak(message)
+
+            return
+
+        print("\n======================================")
+        print("       📚 PERSONAL STUDY PLAN")
+        print("======================================")
+
+        for index, session in enumerate(
+            plan,
+            start=1
+        ):
+            item = session["activity"]
+
+            start = session["start"].strftime(
+                "%I:%M %p"
+            ).lstrip("0")
+
+            end = session["end"].strftime(
+                "%I:%M %p"
+            ).lstrip("0")
+
+            print(
+                f"\n{index}. {item['title']}"
+            )
+
+            print(
+                f"   📚 Course: {item['course']}"
+            )
+
+            print(
+                f"   📌 Type: {item['type'].title()}"
+            )
+
+            print(
+                f"   ⚡ Priority: {item['category']}"
+            )
+
+            print(
+                f"   ⏱ Study Time: "
+                f"{session['minutes']} minutes"
+            )
+
+            print(
+                f"   🕒 {start} - {end}"
+            )
+
+        print("\n======================================")
+
+        if voice:
+            speak(
+                f"I created a study plan with "
+                f"{len(plan)} study sessions."
+            )
+
+        return
+# ==========================================================
 # COMMAND PROCESSOR
 # ==========================================================
 
@@ -594,88 +1097,90 @@ def process_command(
     activities,
     voice=False
 ):
+    global CURRENT_AVAILABILITY
     if not command:
         return True
 
-    command_lower = (
-        command.lower().strip()
-    )
+    command_lower = command.lower().strip()
 
-    # Exit
     if command_lower in [
         "exit",
         "quit",
         "close",
         "stop"
     ]:
-
         if voice:
-            speak(
-                "LMS Copilot closed."
-            )
-
+            speak("LMS Copilot closed.")
         else:
-            print(
-                "\n👋 LMS Copilot closed."
-            )
+            print("\n👋 LMS Copilot closed.")
 
         return False
 
-    # Help
     if command_lower in [
         "help",
         "commands"
     ]:
-
         print("""
 Try questions like:
 
 show my assignments
-
 show my quizzes
 
 do I have any quiz tomorrow
-
 do I have any quiz next week
 
 what do I have this week
+what do I have in the next 7 days
+what do I have in the next 3 days
+
+do I have anything before Monday
+show my assignments this weekend
+
+what should I focus on today
+what should I do first
+
+which course has the most work
+
+how many quizzes do I have next week
+how many assignments do I have this week
+how many quizzes do I have in the next 3 days
 
 show data science quizzes
-
 show software engineering assignments
 
 what is my next assignment
-
 what is my next quiz
-
 what is my next deadline
 
 show overdue work
-
 show pending activities
 
-summary
+make my study plan
+make my study plan today
+make my study plan for this week
+plan my next 3 days
+make my data science study plan
 
+summary
 exit
 """)
 
         if voice:
-
             speak(
                 "You can ask about assignments, "
-                "quizzes, upcoming activities, "
+                "quizzes, deadlines, study priority, "
+                "course workload, study plans, "
                 "today, tomorrow, this week, "
-                "next week, or your next deadline."
+                "next week, the weekend, "
+                "or the next several days."
             )
 
         return True
 
-    # Summary
     if command_lower in [
         "summary",
         "show summary"
     ]:
-
         show_summary(
             activities,
             voice=voice
@@ -683,19 +1188,69 @@ exit
 
         return True
 
-    intent_data = detect_intent(
+    # ======================================================
+    # STUDY AVAILABILITY
+    # ======================================================
+
+    availability = parse_availability(
         command
     )
 
-    intent = intent_data[
-        "intent"
-    ]
+    if availability:
 
-    if intent in [
+        CURRENT_AVAILABILITY = availability
+
+        formatted = format_availability(
+            availability
+        )
+
+        message = (
+            f"Your study availability is set "
+            f"from {formatted}."
+        )
+
+        print(f"\n🕒 {message}")
+
+        if voice:
+            speak(message)
+
+        return True
+
+    intent_data = detect_intent(command)
+    intent = intent_data["intent"]
+
+    if intent == "study_plan":
+        handle_study_plan(
+            activities,
+            intent_data,
+            voice=voice
+        )
+
+    elif intent == "study_priority":
+        handle_study_plan(
+            activities,
+            intent_data,
+            availability=CURRENT_AVAILABILITY,
+            voice=voice
+        )
+
+    elif intent == "course_workload":
+        handle_course_workload(
+            activities,
+            voice=voice
+        )
+
+    elif intent == "count_activities":
+        handle_count_activities(
+            activities,
+            intent_data,
+            voice=voice
+        )
+
+    elif intent in [
         "next_activity",
         "next_deadline"
     ]:
-
         handle_next_activity(
             activities,
             intent_data,
@@ -706,7 +1261,6 @@ exit
         "check_activities",
         "check_assignments"
     ]:
-
         handle_activity_search(
             activities,
             intent_data,
@@ -714,14 +1268,11 @@ exit
         )
 
     else:
-
         message = (
             "I do not understand that command yet."
         )
 
-        print(
-            f"\n🤔 {message}"
-        )
+        print(f"\n🤔 {message}")
 
         if voice:
             speak(message)
@@ -733,19 +1284,11 @@ exit
 # TEXT MODE
 # ==========================================================
 
-def text_command_loop(
-    activities
-):
-    print(
-        "\n⌨️ Text mode enabled."
-    )
-
-    print(
-        "Type help to see commands."
-    )
+def text_command_loop(activities):
+    print("\n⌨️ Text mode enabled.")
+    print("Type help to see commands.")
 
     while True:
-
         command = input(
             "\n🧑 You: "
         ).strip()
@@ -764,21 +1307,17 @@ def text_command_loop(
 # VOICE MODE
 # ==========================================================
 
-def voice_command_loop(
-    activities
-):
-    print(
-        "\n🎤 Voice mode enabled."
-    )
+def voice_command_loop(activities):
+    print("\n🎤 Voice mode enabled.")
 
     speak(
         "LMS Copilot is ready. "
         "Ask me about your assignments, "
-        "quizzes, or upcoming activities."
+        "quizzes, deadlines, "
+        "or ask me to create a study plan."
     )
 
     while True:
-
         command = listen()
 
         if not command:
@@ -802,12 +1341,10 @@ def choose_mode():
     print("\n======================================")
     print("          CHOOSE INPUT MODE")
     print("======================================")
-
     print("1. Text")
     print("2. Voice")
 
     while True:
-
         choice = input(
             "\nChoose 1 or 2: "
         ).strip()
@@ -818,9 +1355,7 @@ def choose_mode():
         if choice == "2":
             return "voice"
 
-        print(
-            "❌ Please enter 1 or 2."
-        )
+        print("❌ Please enter 1 or 2.")
 
 
 # ==========================================================
@@ -829,7 +1364,6 @@ def choose_mode():
 
 def main():
     with sync_playwright() as p:
-
         browser = p.chromium.launch(
             headless=False
         )
@@ -837,7 +1371,6 @@ def main():
         page = browser.new_page()
 
         if not login(page):
-
             print(
                 "❌ Could not login to LMS."
             )
@@ -847,7 +1380,6 @@ def main():
             )
 
             browser.close()
-
             return
 
         print(
@@ -861,41 +1393,36 @@ def main():
         assignment_count = len(
             [
                 x for x in all_activities
-                if x["type"]
-                == "assignment"
+                if x["type"] == "assignment"
             ]
         )
 
         quiz_count = len(
             [
                 x for x in all_activities
-                if x["type"]
-                == "quiz"
+                if x["type"] == "quiz"
             ]
         )
 
         print(
-            f"\n✅ Found {assignment_count} assignments."
+            f"\n✅ Found "
+            f"{assignment_count} assignments."
         )
 
         print(
-            f"✅ Found {quiz_count} quizzes."
+            f"✅ Found "
+            f"{quiz_count} quizzes."
         )
 
-        show_summary(
-            all_activities
-        )
+        show_summary(all_activities)
 
         mode = choose_mode()
 
         if mode == "voice":
-
             voice_command_loop(
                 all_activities
             )
-
         else:
-
             text_command_loop(
                 all_activities
             )

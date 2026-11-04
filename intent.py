@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+import re
 
 
 def detect_intent(command):
@@ -9,13 +9,11 @@ def detect_intent(command):
         "course": None,
         "filter": None,
         "activity_type": None,
-        "time_filter": None
+        "time_filter": None,
+        "days_ahead": None
     }
 
-    # ----------------------------
     # COURSE
-    # ----------------------------
-
     if "data science" in command:
         result["course"] = "data science"
 
@@ -35,10 +33,7 @@ def detect_intent(command):
     ):
         result["course"] = "computer organization"
 
-    # ----------------------------
     # ACTIVITY TYPE
-    # ----------------------------
-
     if "quiz" in command or "quizzes" in command:
         result["activity_type"] = "quiz"
 
@@ -48,16 +43,35 @@ def detect_intent(command):
     elif (
         "activity" in command
         or "activities" in command
-        or "work" in command
         or "task" in command
+        or "tasks" in command
+        or "work" in command
     ):
         result["activity_type"] = "all"
 
-    # ----------------------------
     # TIME
-    # ----------------------------
+    match = re.search(
+        r"(?:in\s+the\s+)?next\s+(\d+)\s+days?",
+        command
+    )
 
-    if "tomorrow" in command:
+    if match:
+        result["time_filter"] = "next_n_days"
+        result["days_ahead"] = int(match.group(1))
+
+    elif "before monday" in command:
+        result["time_filter"] = "before_monday"
+
+    elif (
+        "this weekend" in command
+        or "weekend" in command
+    ):
+        result["time_filter"] = "weekend"
+
+    elif "today" in command:
+        result["time_filter"] = "today"
+
+    elif "tomorrow" in command:
         result["time_filter"] = "tomorrow"
 
     elif "next week" in command:
@@ -66,13 +80,7 @@ def detect_intent(command):
     elif "this week" in command:
         result["time_filter"] = "this_week"
 
-    elif "today" in command:
-        result["time_filter"] = "today"
-
-    # ----------------------------
     # STATUS
-    # ----------------------------
-
     if "overdue" in command:
         result["filter"] = "overdue"
 
@@ -88,42 +96,130 @@ def detect_intent(command):
     elif "due soon" in command:
         result["filter"] = "due_soon"
 
-    # ----------------------------
-    # NEXT ITEM
-    # ----------------------------
+    # STUDY PLAN
+    planner_phrases = [
+        "make my study plan",
+        "create my study plan",
+        "plan my study",
+        "study plan",
+        "plan my next",
+        "plan my next days",
+        "make a study plan",
+        "make study plan",
+        "what should i study first second and third"
+    ]
 
-    if (
-        "next deadline" in command
-        or "closest deadline" in command
-        or "nearest deadline" in command
-        or "next assignment" in command
-        or "next quiz" in command
-        or "what should i do first" in command
+    if any(
+        phrase in command
+        for phrase in planner_phrases
     ):
-        result["intent"] = "next_activity"
-
+        result["intent"] = "study_plan"
         return result
 
-    # ----------------------------
-    # UPCOMING ACTIVITY
-    # ----------------------------
+    # STUDY PRIORITY
+    priority_phrases = [
+        "what should i focus on",
+        "what should i study",
+        "what should i do today",
+        "most important task",
+        "most urgent task",
+        "what should i do first",
+        "what is important"
+    ]
 
-    words = [
+    if any(
+        phrase in command
+        for phrase in priority_phrases
+    ):
+        result["intent"] = "study_priority"
+        return result
+
+    # COURSE WORKLOAD
+    workload_phrases = [
+        "which course has the most work",
+        "which subject has the most work",
+        "most assignments",
+        "most quizzes",
+        "busiest course"
+    ]
+
+    if any(
+        phrase in command
+        for phrase in workload_phrases
+    ):
+        result["intent"] = "course_workload"
+        return result
+
+    # COUNT
+    count_words = [
+        "how many",
+        "number of",
+        "count"
+    ]
+
+    if any(
+        phrase in command
+        for phrase in count_words
+    ):
+        result["intent"] = "count_activities"
+        return result
+
+    # NEXT ACTIVITY
+    next_phrases = [
+        "next assignment",
+        "next quiz",
+        "next activity",
+        "next deadline",
+        "closest deadline",
+        "nearest deadline",
+        "next due"
+    ]
+
+    if any(
+        phrase in command
+        for phrase in next_phrases
+    ):
+        result["intent"] = "next_activity"
+        return result
+
+    # GENERAL UPCOMING
+    upcoming_phrases = [
+        "what do i have",
+        "do i have anything",
+        "what is coming up",
+        "what's coming up",
+        "show me what i have"
+    ]
+
+    if any(
+        phrase in command
+        for phrase in upcoming_phrases
+    ):
+        result["intent"] = "check_activities"
+        return result
+
+    # GENERAL ACTIVITY SEARCH
+    activity_words = [
         "assignment",
         "assignments",
         "quiz",
         "quizzes",
         "activity",
         "activities",
-        "work",
         "task",
         "tasks",
+        "work",
         "deadline",
+        "deadlines",
         "due",
         "coming up"
     ]
 
-    if any(word in command for word in words):
+    if any(
+        word in command
+        for word in activity_words
+    ):
         result["intent"] = "check_activities"
+        return result
 
     return result
