@@ -2,10 +2,20 @@ from playwright.sync_api import sync_playwright
 from datetime import datetime, timedelta
 
 from intent import detect_intent
+from assistant.nlp import natural_to_command
+from assistant.change_tracker import compare_and_save_snapshot, print_changes
 from voice import listen, speak
 from assistant.availability import (
     parse_availability,
     format_availability
+)
+from assistant.memory import (
+    mark_task_completed,
+    get_completed_tasks,
+    is_task_completed,
+    undo_task_completed,
+    save_availability,
+    get_latest_availability
 )
 from assistant.planner import create_study_plan
 CURRENT_AVAILABILITY = None
@@ -1088,15 +1098,196 @@ def handle_study_plan(
             )
 
         return
+
+def handle_complete_activity(
+    command,
+    activities,
+    voice=False
+):
+    command_lower = command.lower()
+
+    matches = []
+
+    for item in activities:
+        title = item.get(
+            "title",
+            ""
+        )
+
+        course = item.get(
+            "course",
+            ""
+        )
+
+        if (
+            title.lower() in command_lower
+            or command_lower in title.lower()
+        ):
+            matches.append(item)
+
+    # If exact title was not found, try activity type/course
+    if not matches:
+
+        for item in activities:
+            activity_type = item.get(
+                "type",
+                ""
+            )
+
+            if (
+                activity_type
+                and activity_type.lower()
+                in command_lower
+            ):
+                matches.append(item)
+
+    if not matches:
+        message = (
+            "I understood that you completed something, "
+            "but I could not identify the LMS activity."
+        )
+
+        print(f"\n🤔 {message}")
+
+        if voice:
+            speak(message)
+
+        return
+
+    # Prefer active/non-submitted activity
+    matches.sort(
+        key=lambda item: (
+            item.get("category") == "submitted"
+        )
+    )
+
+    item = matches[0]
+
+    mark_task_completed(
+        item["title"],
+        item["course"],
+        item["type"]
+    )
+
+    message = (
+        f"I marked {item['title']} "
+        f"for {item['course']} as completed."
+    )
+
+    print(f"\n✅ {message}")
+
+    if voice:
+        speak(message)
+    
 # ==========================================================
 # COMMAND PROCESSOR
 # ==========================================================
+
+
+def handle_show_completed(voice=False):
+    tasks = get_completed_tasks()
+
+    if not tasks:
+        message = "You have no manually completed tasks saved."
+        print(f"\n📭 {message}")
+
+        if voice:
+            speak(message)
+
+        return
+
+    print("\n======================================")
+    print("       ✅ COMPLETED TASKS")
+    print("======================================")
+
+    for index, task in enumerate(tasks, start=1):
+        print(f"\n{index}. {task['title']}")
+
+        if task.get("course"):
+            print(f"   📚 Course: {task['course']}")
+
+        if task.get("activity_type"):
+            print(
+                f"   📌 Type: "
+                f"{task['activity_type'].title()}"
+            )
+
+        print(
+            f"   🕒 Completed: "
+            f"{task['completed_at']}"
+        )
+
+    print("\n======================================")
+
+
+def handle_undo_completed(command, voice=False):
+    cleaned = command.lower()
+
+    phrases = [
+        "undo completed",
+        "undo completion",
+        "mark incomplete",
+        "not completed",
+        "remove from completed"
+    ]
+
+    for phrase in phrases:
+        cleaned = cleaned.replace(phrase, "")
+
+    cleaned = cleaned.strip()
+
+    if not cleaned:
+        message = (
+            "Please tell me which completed "
+            "task you want to undo."
+        )
+
+        print(f"\n🤔 {message}")
+
+        if voice:
+            speak(message)
+
+        return
+
+    removed = undo_task_completed(cleaned)
+
+    if removed:
+        message = (
+            f"{removed} is no longer marked "
+            f"as completed."
+        )
+
+        print(f"\n↩️ {message}")
+
+    else:
+        message = (
+            f"I could not find a completed "
+            f"task matching {cleaned}."
+        )
+
+        print(f"\n🤔 {message}")
+
+    if voice:
+        speak(message)
+
 
 def process_command(
     command,
     activities,
     voice=False
 ):
+
+    original_command = command
+
+    command = natural_to_command(
+        command
+    )
+
+    if command != original_command:
+        print(
+            f"\n🧠 Understood as: {command}"
+        )
+
     global CURRENT_AVAILABILITY
     if not command:
         return True
@@ -1181,12 +1372,18 @@ exit
         "summary",
         "show summary"
     ]:
+        changes = compare_and_save_snapshot(activities,
+            voice=voice)
+        print_changes(changes)
         show_summary(
             activities,
             voice=voice
         )
 
         return True
+
+    intent_data = detect_intent(command)
+    intent = intent_data["intent"]
 
     # ======================================================
     # STUDY AVAILABILITY
@@ -1199,6 +1396,11 @@ exit
     if availability:
 
         CURRENT_AVAILABILITY = availability
+
+        save_availability(
+            availability["start_time"].strftime("%H:%M"),
+            availability["end_time"].strftime("%H:%M")
+        )
 
         formatted = format_availability(
             availability
@@ -1216,8 +1418,27 @@ exit
 
         return True
 
-    intent_data = detect_intent(command)
-    intent = intent_data["intent"]
+
+    if intent == "show_completed":
+        handle_show_completed(
+            voice=voice
+        )
+        return True
+
+    if intent == "undo_completed":
+        handle_undo_completed(
+            command,
+            voice=voice
+        )
+        return True
+
+    if intent == "complete_activity":
+        handle_complete_activity(
+            command,
+            activities,
+            voice=voice
+        )
+        return True
 
     if intent == "study_plan":
         handle_study_plan(
@@ -1339,6 +1560,7 @@ def voice_command_loop(activities):
 
 def choose_mode():
     print("\n======================================")
+
     print("          CHOOSE INPUT MODE")
     print("======================================")
     print("1. Text")
@@ -1363,8 +1585,32 @@ def choose_mode():
 # ==========================================================
 
 def main():
+    global CURRENT_AVAILABILITY
+
+    saved_availability = get_latest_availability()
+
+    if saved_availability:
+        from datetime import datetime
+
+        CURRENT_AVAILABILITY = {
+            "start_time": datetime.strptime(
+                saved_availability["start_time"],
+                "%H:%M"
+            ).time(),
+            "end_time": datetime.strptime(
+                saved_availability["end_time"],
+                "%H:%M"
+            ).time()
+        }
+
+        print(
+            f"🧠 Remembered availability: "
+            f"{saved_availability['start_time']} - "
+            f"{saved_availability['end_time']}"
+        )
+
     with sync_playwright() as p:
-        browser = p.chromium.launch(
+        browser = p.firefox.launch(
             headless=False
         )
 
@@ -1415,6 +1661,11 @@ def main():
         )
 
         show_summary(all_activities)
+
+        changes = compare_and_save_snapshot(
+            all_activities
+        )
+        print_changes(changes)
 
         mode = choose_mode()
 
