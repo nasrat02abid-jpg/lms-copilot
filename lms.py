@@ -7,7 +7,11 @@ import re
 def login(page: Page):
     print("Opening LMS login page...")
 
-    page.goto(f"{LMS_URL}/login/index.php")
+    page.goto(
+        f"{LMS_URL}/login/index.php",
+        wait_until="domcontentloaded",
+        timeout=60000
+    )
     page.wait_for_load_state("domcontentloaded")
 
     page.locator("#username").fill(LMS_USERNAME)

@@ -5,3 +5,5 @@ __pycache__/
 *.wav
 test_mic.py
 data/*.db
+*.backup
+*.before-*

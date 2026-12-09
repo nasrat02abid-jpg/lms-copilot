@@ -49,7 +49,7 @@ def detect_intent(command):
     ):
         result["activity_type"] = "all"
 
-    # TIME
+    # TIME FILTER
     match = re.search(
         r"(?:in\s+the\s+)?next\s+(\d+)\s+days?",
         command
@@ -62,10 +62,7 @@ def detect_intent(command):
     elif "before monday" in command:
         result["time_filter"] = "before_monday"
 
-    elif (
-        "this weekend" in command
-        or "weekend" in command
-    ):
+    elif "weekend" in command:
         result["time_filter"] = "weekend"
 
     elif "today" in command:
@@ -80,7 +77,7 @@ def detect_intent(command):
     elif "this week" in command:
         result["time_filter"] = "this_week"
 
-    # STATUS
+    # STATUS FILTER
     if "overdue" in command:
         result["filter"] = "overdue"
 
@@ -95,6 +92,57 @@ def detect_intent(command):
 
     elif "due soon" in command:
         result["filter"] = "due_soon"
+
+    # SHOW COMPLETED TASKS
+    completed_list_phrases = [
+        "show my completed tasks",
+        "show completed tasks",
+        "what have i completed",
+        "completed activities",
+        "completed work"
+    ]
+
+    if any(
+        phrase in command
+        for phrase in completed_list_phrases
+    ):
+        result["intent"] = "show_completed"
+        return result
+
+    # UNDO COMPLETED TASK
+    undo_phrases = [
+        "undo completed",
+        "undo completion",
+        "mark incomplete",
+        "not completed",
+        "remove from completed"
+    ]
+
+    if any(
+        phrase in command
+        for phrase in undo_phrases
+    ):
+        result["intent"] = "undo_completed"
+        return result
+
+    # COMPLETE ACTIVITY
+    complete_phrases = [
+        "i completed",
+        "i finished",
+        "i did",
+        "is completed",
+        "is finished",
+        "done with",
+        "mark as completed",
+        "mark completed"
+    ]
+
+    if any(
+        phrase in command
+        for phrase in complete_phrases
+    ):
+        result["intent"] = "complete_activity"
+        return result
 
     # STUDY PLAN
     planner_phrases = [
@@ -150,55 +198,49 @@ def detect_intent(command):
         result["intent"] = "course_workload"
         return result
 
-    # COUNT
-    count_words = [
-        "how many",
-        "number of",
-        "count"
-    ]
-
+    # COUNT ACTIVITIES
     if any(
         phrase in command
-        for phrase in count_words
+        for phrase in [
+            "how many",
+            "number of",
+            "count"
+        ]
     ):
         result["intent"] = "count_activities"
         return result
 
     # NEXT ACTIVITY
-    next_phrases = [
-        "next assignment",
-        "next quiz",
-        "next activity",
-        "next deadline",
-        "closest deadline",
-        "nearest deadline",
-        "next due"
-    ]
-
     if any(
         phrase in command
-        for phrase in next_phrases
+        for phrase in [
+            "next assignment",
+            "next quiz",
+            "next activity",
+            "next deadline",
+            "closest deadline",
+            "nearest deadline",
+            "next due"
+        ]
     ):
         result["intent"] = "next_activity"
         return result
 
-    # GENERAL UPCOMING
-    upcoming_phrases = [
-        "what do i have",
-        "do i have anything",
-        "what is coming up",
-        "what's coming up",
-        "show me what i have"
-    ]
-
+    # UPCOMING ACTIVITIES
     if any(
         phrase in command
-        for phrase in upcoming_phrases
+        for phrase in [
+            "what do i have",
+            "do i have anything",
+            "what is coming up",
+            "what's coming up",
+            "show me what i have"
+        ]
     ):
         result["intent"] = "check_activities"
         return result
 
-    # GENERAL ACTIVITY SEARCH
+    # GENERAL ACTIVITY COMMANDS
     activity_words = [
         "assignment",
         "assignments",

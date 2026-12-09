@@ -1,7 +1,4 @@
-python3 - <<'PY'
-from pathlib import Path
-
-code = '''import sqlite3
+import sqlite3
 from pathlib import Path
 
 
@@ -23,7 +20,8 @@ def init_db():
     conn = get_connection()
     cursor = conn.cursor()
 
-    cursor.execute("""
+    cursor.execute(
+        """
         CREATE TABLE IF NOT EXISTS completed_tasks (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             title TEXT NOT NULL,
@@ -31,33 +29,29 @@ def init_db():
             activity_type TEXT,
             completed_at TEXT NOT NULL
         )
-    """)
+        """
+    )
 
-    cursor.execute("""
+    cursor.execute(
+        """
         CREATE TABLE IF NOT EXISTS availability (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             start_time TEXT NOT NULL,
             end_time TEXT NOT NULL,
             saved_at TEXT NOT NULL
         )
-    """)
+        """
+    )
 
-    cursor.execute("""
+    cursor.execute(
+        """
         CREATE TABLE IF NOT EXISTS notes (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             note TEXT NOT NULL,
             created_at TEXT NOT NULL
         )
-    """)
+        """
+    )
 
     conn.commit()
     conn.close()
-'''
-
-Path("database/db.py").write_text(
-    code,
-    encoding="utf-8"
-)
-
-print("✅ database/db.py created")
-PY

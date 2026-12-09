@@ -1,7 +1,4 @@
-python3 - <<'PY'
-from pathlib import Path
-
-code = '''from datetime import datetime
+from datetime import datetime
 
 from database.db import get_connection
 
@@ -129,12 +126,40 @@ def get_latest_availability():
         return None
 
     return dict(row)
-'''
 
-Path("assistant/memory.py").write_text(
-    code,
-    encoding="utf-8"
-)
 
-print("✅ assistant/memory.py created")
-PY
+def undo_task_completed(title):
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute(
+        """
+        SELECT id, title
+        FROM completed_tasks
+        WHERE LOWER(title) LIKE LOWER(?)
+        ORDER BY id DESC
+        LIMIT 1
+        """,
+        (f"%{title}%",)
+    )
+
+    row = cursor.fetchone()
+
+    if row is None:
+        conn.close()
+        return None
+
+    task_title = row["title"]
+
+    cursor.execute(
+        """
+        DELETE FROM completed_tasks
+        WHERE id = ?
+        """,
+        (row["id"],)
+    )
+
+    conn.commit()
+    conn.close()
+
+    return task_title
