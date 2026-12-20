@@ -7,3 +7,11 @@ test_mic.py
 data/*.db
 *.backup
 *.before-*
+.env
+venv/
+__pycache__/
+*.pyc
+*.wav
+data/*.db
+*.backup
+*.before-*

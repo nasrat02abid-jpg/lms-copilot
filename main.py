@@ -33,13 +33,13 @@ from lms import (
 )
 COURSE_ALIASES = {
     "data structure": [
-        "FL-26-CS252-CE",
+        "FL-26-CS210-CE",
         "data structure",
         "data structures"
     ],
 
     "computer organization": [
-        "FL-26-CS210-CE",
+        "FL-26-CS252-CE",
         "computer organization",
         "assembly",
         "coal"
@@ -1683,3 +1683,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+    
