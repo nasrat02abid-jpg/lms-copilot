@@ -1636,10 +1636,17 @@ def main():
     if source == "demo":
         print("Demo data only. No real LMS records.")
         print("Type exit to close the demo.")
-        print("Memory changes are disabled in this demo.")
+        print("Persistent memory changes are disabled in this demo.")
+        print("Temporary conversation memory is enabled.")
+
+        from assistant.conversation import ConversationMemory
+        from assistant.conversation_handler import ask_with_memory
+
+        conversation_memory = ConversationMemory()
 
         while True:
-            command = input("\nDemo command: ").strip().lower()
+            raw_command = input("\nDemo command: ").strip()
+            command = raw_command.lower()
 
             if command in ("exit", "quit"):
                 break
@@ -1663,29 +1670,31 @@ def main():
                 print("show my assignments")
                 print("show my quizzes")
                 print("ask AI: your question")
+                print("clear memory")
                 print("exit")
 
             else:
                 from assistant.ai_context import build_academic_context
-                from assistant.ai_router import route_ai, get_ai_mode
+                from assistant.ai_router import get_ai_mode
 
                 if get_ai_mode() != "mock":
                     print("Demo academic AI requires mock mode.")
                     continue
 
-                question = command
+                question = raw_command
 
-                if question.startswith("ask ai:"):
-                    question = question[7:].strip()
+                if command.startswith("ask ai:"):
+                    question = raw_command[7:].strip()
 
                 context = build_academic_context(
                     all_activities,
                     source="demo"
                 )
 
-                answer, error = route_ai(
+                answer, error = ask_with_memory(
                     question,
-                    context
+                    context,
+                    conversation_memory
                 )
 
                 if error:
