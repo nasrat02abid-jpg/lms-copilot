@@ -1,7 +1,7 @@
 """Create initial academic tables
 
 Revision ID: 67e5fbfcc4bb
-Revises: 
+Revises:
 Create Date: 2026-12-31 17:06:54.847848
 
 """
