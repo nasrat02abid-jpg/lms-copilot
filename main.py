@@ -1657,8 +1657,41 @@ def main():
             elif command == "summary":
                 show_summary(all_activities)
 
+            elif command == "help":
+                print("Available commands:")
+                print("summary")
+                print("show my assignments")
+                print("show my quizzes")
+                print("ask AI: your question")
+                print("exit")
+
             else:
-                print("Available: summary, show my assignments, show my quizzes, exit")
+                from assistant.ai_context import build_academic_context
+                from assistant.ai_router import route_ai, get_ai_mode
+
+                if get_ai_mode() != "mock":
+                    print("Demo academic AI requires mock mode.")
+                    continue
+
+                question = command
+
+                if question.startswith("ask ai:"):
+                    question = question[7:].strip()
+
+                context = build_academic_context(
+                    all_activities,
+                    source="demo"
+                )
+
+                answer, error = route_ai(
+                    question,
+                    context
+                )
+
+                if error:
+                    print("Assistant:", error)
+                else:
+                    print("Assistant:", answer)
 
         return
 
