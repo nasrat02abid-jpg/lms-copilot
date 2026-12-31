@@ -1671,6 +1671,7 @@ def main():
                 print("show my quizzes")
                 print("ask AI: your question")
                 print("clear memory")
+                print("tutor: your academic question")
                 print("exit")
 
             else:

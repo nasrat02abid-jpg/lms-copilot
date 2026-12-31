@@ -1,4 +1,5 @@
-﻿from assistant.ai_router import route_ai, get_ai_mode
+from assistant.ai_router import route_ai, get_ai_mode
+from assistant.ai_tutor import ask_tutor
 
 
 def ask_with_memory(question, context, memory):
@@ -15,6 +16,20 @@ def ask_with_memory(question, context, memory):
 
     if context.get("data_source") == "demo":
         prefix = "[MOCK AI - DEMO DATA] "
+
+    if normalized.startswith("tutor:"):
+        tutor_question = question[6:].strip()
+
+        if not tutor_question:
+            return None, "Please enter a tutor question."
+
+        answer, error = ask_tutor(tutor_question)
+
+        if error:
+            return None, error
+
+        memory.add_turn(question, answer)
+        return answer, None
 
     if normalized == "clear memory":
         memory.clear()
