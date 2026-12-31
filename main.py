@@ -1638,9 +1638,10 @@ def main():
         print("Type exit to close the demo.")
         print("Persistent memory changes are disabled in this demo.")
         print("Temporary conversation memory is enabled.")
+        print("Supported languages: English, Pashto, Urdu.")
 
         from assistant.conversation import ConversationMemory
-        from assistant.conversation_handler import ask_with_memory
+        from assistant.multilingual import ask_multilingual
 
         conversation_memory = ConversationMemory()
 
@@ -1672,6 +1673,7 @@ def main():
                 print("ask AI: your question")
                 print("clear memory")
                 print("tutor: your academic question")
+                print("Languages: English, Pashto, Urdu")
                 print("exit")
 
             else:
@@ -1692,7 +1694,7 @@ def main():
                     source="demo"
                 )
 
-                answer, error = ask_with_memory(
+                answer, error = ask_multilingual(
                     question,
                     context,
                     conversation_memory
