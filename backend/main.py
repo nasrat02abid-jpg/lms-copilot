@@ -63,3 +63,7 @@ def database_health():
             status_code=503,
             detail="Database connection unavailable"
         )
+
+
+from backend.routers.auth import router as auth_router
+app.include_router(auth_router)

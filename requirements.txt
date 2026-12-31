@@ -12,3 +12,7 @@ psycopg[binary]
 pydantic-settings
 httpx
 alembic
+pwdlib[argon2]
+PyJWT
+email-validator
+python-multipart
