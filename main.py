@@ -1587,6 +1587,10 @@ def choose_mode():
 def main():
     global CURRENT_AVAILABILITY
 
+    from database.db import init_db
+
+    init_db()
+
     saved_availability = get_latest_availability()
 
     if saved_availability:
@@ -1609,76 +1613,119 @@ def main():
             f"{saved_availability['end_time']}"
         )
 
-    with sync_playwright() as p:
-        browser = p.firefox.launch(
-            headless=False
-        )
+    all_activities, source = load_runtime_activities()
 
-        page = browser.new_page()
+    if all_activities is None:
+        print("No activities available.")
+        return
 
-        if not login(page):
-            print(
-                "❌ Could not login to LMS."
-            )
+    for activity in all_activities:
+        if activity["type"] == "assignment":
+            activity["category"] = classify_assignment(activity)
+        elif activity["type"] == "quiz":
+            activity["category"] = classify_quiz(activity)
 
-            input(
-                "\nPress Enter to close..."
-            )
+    print(f"\nData source: {source.upper()}")
 
-            browser.close()
-            return
+    show_summary(all_activities)
 
-        print(
-            "\n✅ LMS login successful."
-        )
-
-        all_activities = collect_all_activities(
-            page
-        )
-
-        assignment_count = len(
-            [
-                x for x in all_activities
-                if x["type"] == "assignment"
-            ]
-        )
-
-        quiz_count = len(
-            [
-                x for x in all_activities
-                if x["type"] == "quiz"
-            ]
-        )
-
-        print(
-            f"\n✅ Found "
-            f"{assignment_count} assignments."
-        )
-
-        print(
-            f"✅ Found "
-            f"{quiz_count} quizzes."
-        )
-
-        show_summary(all_activities)
-
-        changes = compare_and_save_snapshot(
-            all_activities
-        )
+    if source == "online":
+        changes = compare_and_save_snapshot(all_activities)
         print_changes(changes)
 
-        mode = choose_mode()
+    if source == "demo":
+        print("Demo data only. No real LMS records.")
+        print("Type exit to close the demo.")
+        print("Memory changes are disabled in this demo.")
 
-        if mode == "voice":
-            voice_command_loop(
-                all_activities
-            )
-        else:
-            text_command_loop(
-                all_activities
-            )
+        while True:
+            command = input("\nDemo command: ").strip().lower()
 
-        browser.close()
+            if command in ("exit", "quit"):
+                break
+
+            if command == "show my assignments":
+                for activity in all_activities:
+                    if activity["type"] == "assignment":
+                        print(activity["title"], "-", activity["due_date"])
+
+            elif command == "show my quizzes":
+                for activity in all_activities:
+                    if activity["type"] == "quiz":
+                        print(activity["title"], "-", activity["due_date"])
+
+            elif command == "summary":
+                show_summary(all_activities)
+
+            else:
+                print("Available: summary, show my assignments, show my quizzes, exit")
+
+        return
+
+    mode = choose_mode()
+
+    if mode == "voice":
+        voice_command_loop(all_activities)
+    else:
+        text_command_loop(all_activities)
+
+
+def load_runtime_activities():
+    from assistant.cache import save_cache
+    from assistant.offline import get_offline_activities
+    from assistant.demo_data import get_demo_activities
+    from playwright.sync_api import Error as PlaywrightError
+
+    print("\n======================================")
+    print("           SELECT DATA MODE")
+    print("======================================")
+    print("1. Online LMS")
+    print("2. Offline cached data")
+    print("3. Demo mode")
+
+    while True:
+        choice = input("Choose 1, 2 or 3: ").strip()
+
+        if choice in ("1", "2", "3"):
+            break
+
+        print("Invalid choice.")
+
+    if choice == "3":
+        return get_demo_activities(), "demo"
+
+    if choice == "2":
+        return get_offline_activities(), "offline"
+
+    try:
+        with sync_playwright() as p:
+            browser = p.firefox.launch(headless=False)
+
+            try:
+                page = browser.new_page()
+
+                if not login(page):
+                    print("LMS login failed.")
+                    return None, "online"
+
+                activities = collect_all_activities(page)
+
+                if activities:
+                    save_cache(activities)
+                    print("LMS cache saved successfully.")
+                else:
+                    print("No activities found. Existing cache preserved.")
+
+                return activities, "online"
+
+            finally:
+                browser.close()
+
+    except PlaywrightError:
+        print("LMS connection or browser operation failed.")
+        print("Attempting to load cached data.")
+
+        return get_offline_activities(), "offline"
 
 
 if __name__ == "__main__":

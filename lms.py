@@ -328,15 +328,16 @@ def parse_due_date(date_text):
 # ==========================================================
 
 def classify_assignment(details):
-    status_text = details[
-        "status"
-    ].lower()
+    status = " ".join(
+        str(details.get("status", "")).lower().split()
+    )
 
-    if (
-        "submitted" in status_text
-        or "submitted for grading"
-        in status_text
-    ):
+    submitted_statuses = {
+        "submitted",
+        "submitted for grading"
+    }
+
+    if status in submitted_statuses:
         return "submitted"
 
     return classify_by_date(
@@ -345,15 +346,17 @@ def classify_assignment(details):
 
 
 def classify_quiz(details):
-    status_text = details[
-        "status"
-    ].lower()
+    status = " ".join(
+        str(details.get("status", "")).lower().split()
+    )
 
-    if (
-        "submitted" in status_text
-        or "finished" in status_text
-        or "completed" in status_text
-    ):
+    completed_statuses = {
+        "submitted",
+        "finished",
+        "completed"
+    }
+
+    if status in completed_statuses:
         return "submitted"
 
     return classify_by_date(
