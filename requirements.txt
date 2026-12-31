@@ -1,2 +1,14 @@
 playwright
 python-dotenv
+openai
+numpy
+scipy
+sounddevice
+SpeechRecognition
+fastapi
+uvicorn[standard]
+sqlalchemy
+psycopg[binary]
+pydantic-settings
+httpx
+alembic

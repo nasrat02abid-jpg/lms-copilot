@@ -18,3 +18,5 @@ data/*.db
 
 data/lms_cache.json
 data/lms_cache.tmp
+
+.env.txt
