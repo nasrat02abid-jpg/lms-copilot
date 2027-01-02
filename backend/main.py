@@ -67,3 +67,12 @@ def database_health():
 
 from backend.routers.auth import router as auth_router
 app.include_router(auth_router)
+
+
+from backend.routers.universities import router as university_router
+
+app.include_router(university_router)
+from backend.routers.admin_auth import router as admin_auth_router
+app.include_router(admin_auth_router)
+from backend.routers.admin_universities import router as admin_university_router
+app.include_router(admin_university_router)
